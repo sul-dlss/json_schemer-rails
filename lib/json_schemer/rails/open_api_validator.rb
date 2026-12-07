@@ -90,25 +90,19 @@ module JSONSchemer
         result = request.query_parameters[spec["name"]]
         return unless result
 
-        request.params[spec["name"]] &&= case spec.dig("schema", "type")
-                                         when "boolean"
+        request.params[spec["name"]] &&= if SchemaType.type?(parameter_schema(spec), "boolean")
                                            ActiveModel::Type::Boolean.new.cast(result)
                                          else
                                            result
                                          end
       end
 
-      def validate_path_param(spec) # rubocop:disable Metrics/AbcSize, Metrics/MethodLength
+      def validate_path_param(spec) # rubocop:disable Metrics/AbcSize
         result = request.path_parameters[spec["name"].to_sym]
-        ref = spec.dig("schema", "$ref")
-        validator = if ref
-                      document.ref(ref)
-                    else
-                      JSONSchemer.schema(spec["schema"])
-                    end
+        validator = parameter_schema(spec)
 
         begin
-          result = Integer(result) if validator.fetch("type").value == "integer"
+          result = Integer(result) if SchemaType.type?(validator, "integer")
         rescue ArgumentError
           raise RequestValidationError, "#{result} is not an integer"
         end
@@ -118,6 +112,13 @@ module JSONSchemer
         raise RequestValidationError, errors.join(", ") unless errors.empty?
 
         request.params[spec["name"]] = result
+      end
+
+      # @return [JSONSchemer::Schema] the schema for a parameter, resolving a top-level $ref
+      #   against the OpenAPI document (and the ref_resolver, for remote refs)
+      def parameter_schema(spec)
+        ref = spec.dig("schema", "$ref")
+        ref ? document.ref(ref) : JSONSchemer.schema(spec["schema"] || {})
       end
 
       def request_openapi_path

@@ -287,6 +287,129 @@ RSpec.describe JSONSchemer::Rails::OpenApiValidator do
           expect(params_hash).to have_received(:[]=).with("id", 123)
         end
       end
+
+      context "when path parameter $ref points to another integer $ref" do
+        let(:path_params) { { controller: "users", action: "show", id: "123" } }
+        let(:params_hash) { { "id" => "123" } }
+
+        before do
+          allow(request).to receive_messages(path: "/v1/aliased_users/123", path_parameters: path_params)
+          allow(params_hash).to receive(:[]=)
+        end
+
+        it "follows the refs and casts to an integer" do
+          validator.validated_params
+          expect(params_hash).to have_received(:[]=).with("id", 123)
+        end
+      end
+
+      context "when path parameter $ref points to another string $ref and matches" do
+        let(:path_params) { { controller: "posts", action: "show", object_id: "abc123" } }
+        let(:params_hash) { { "object_id" => "abc123" } }
+
+        before do
+          allow(request).to receive_messages(path: "/v1/aliased_posts/abc123", path_parameters: path_params)
+          allow(params_hash).to receive(:[]=)
+        end
+
+        it "validates and sets the path parameter as a string" do
+          validator.validated_params
+          expect(params_hash).to have_received(:[]=).with("object_id", "abc123")
+        end
+      end
+
+      context "when path parameter $ref points to another string $ref and does not match" do
+        let(:path_params) { { controller: "posts", action: "show", object_id: "abc-123" } }
+
+        before do
+          allow(request).to receive_messages(path: "/v1/aliased_posts/abc-123", path_parameters: path_params)
+        end
+
+        it "raises a RequestValidationError from the referenced schema" do
+          expect { validator.validated_params }
+            .to raise_error(JSONSchemer::Rails::RequestValidationError)
+        end
+      end
+
+      context "when path parameter $ref points to a remote document" do
+        # The fixture's RemoteItemId is a $ref to https://example.com/schema.json#/$defs/ItemId.
+        # That URL is never fetched: json_schemer asks the ref_resolver for the document,
+        # as apps do to serve a bundled copy of a schema (e.g. cocina-models' schema.json).
+        # The type (integer) is declared only in the remote document, so casting proves
+        # the type lookup followed the chain all the way into it.
+        subject(:validator) { described_class.new(request, open_api_filename:, ref_resolver:) }
+
+        let(:ref_resolver) do
+          instance_double(Proc, call: {
+                            "$defs" => { "ItemId" => { "type" => "integer", "minimum" => 1 } }
+                          })
+        end
+
+        context "when the value matches the remote schema" do
+          let(:path_params) { { controller: "items", action: "show", id: "123" } }
+          let(:params_hash) { { "id" => "123" } }
+
+          before do
+            allow(request).to receive_messages(path: "/v1/remote_items/123", path_parameters: path_params)
+            allow(params_hash).to receive(:[]=)
+          end
+
+          it "casts using the type declared in the remote document" do
+            validator.validated_params
+            expect(params_hash).to have_received(:[]=).with("id", 123)
+          end
+
+          it "asks the ref_resolver for the remote document" do
+            validator.validated_params
+            expect(ref_resolver).to have_received(:call).with(having_attributes(to_s: "https://example.com/schema.json")).at_least(:once)
+          end
+        end
+
+        context "when the value breaks a rule in the remote schema" do
+          let(:path_params) { { controller: "items", action: "show", id: "0" } }
+
+          before do
+            allow(request).to receive_messages(path: "/v1/remote_items/0", path_parameters: path_params)
+          end
+
+          it "raises a RequestValidationError" do
+            # "0" casts to an integer, so this fails on the remote `minimum`, not on the cast
+            expect { validator.validated_params }
+              .to raise_error(JSONSchemer::Rails::RequestValidationError, /minimum/)
+          end
+        end
+      end
+
+      context "when the referenced schema declares no type" do
+        let(:path_params) { { controller: "untyped", action: "show", id: "123" } }
+        let(:params_hash) { { "id" => "123" } }
+
+        before do
+          allow(request).to receive_messages(path: "/v1/untyped/123", path_parameters: path_params)
+          allow(params_hash).to receive(:[]=)
+        end
+
+        it "validates without casting" do
+          validator.validated_params
+          expect(params_hash).to have_received(:[]=).with("id", "123")
+        end
+      end
+    end
+
+    context "with query parameters defined by $ref" do
+      let(:params_hash) { { "notify" => "false" } }
+
+      before do
+        allow(request).to receive_messages(method: "GET", path: "/v1/flags",
+                                           path_parameters: { controller: "flags", action: "index" },
+                                           query_parameters: params_hash)
+        allow(params_hash).to receive(:[]=)
+      end
+
+      it "follows the refs and casts to a boolean" do
+        validator.validated_params
+        expect(params_hash).to have_received(:[]=).with("notify", false)
+      end
     end
 
     context "with no parameters in the spec" do

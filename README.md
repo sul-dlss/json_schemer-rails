@@ -3,11 +3,11 @@
 [![Ruby](https://img.shields.io/badge/ruby-%3E%3D%203.4.0-ruby.svg)](https://www.ruby-lang.org/en/)
 [![Rails](https://img.shields.io/badge/rails-%3E%3D%208.0-red.svg)](https://rubyonrails.org/)
 
-A Rails integration for [json_schemer](https://github.com/davishmcclurg/json_schemer) that provides OpenAPI 3.0 request validation and parameter type casting for your Rails controllers.
+A Rails integration for [json_schemer](https://github.com/davishmcclurg/json_schemer) that provides OpenAPI 3.0 and 3.1 request validation and parameter type casting for your Rails controllers.
 
 ## Features
 
-- ✅ Validates request bodies against OpenAPI 3.0 schemas
+- ✅ Validates request bodies against OpenAPI 3.0 and 3.1 schemas (json_schemer chooses the rules from the `openapi:` version in your spec)
 - ✅ Validates path and query parameters
 - ✅ Automatic type casting for query parameters (strings to booleans, integers, etc.)
 - ✅ Schema references (`$ref`) support
@@ -36,7 +36,7 @@ bundle install
 Create an `openapi.yml` file in your Rails root directory:
 
 ```yaml
-openapi: 3.0.0
+openapi: 3.1.2
 info:
   title: My API
   version: 1.0.0
@@ -166,6 +166,9 @@ The validator processes both query and path parameters:
 - Validates against schema patterns (e.g., regex patterns)
 - Validates against referenced schemas (`$ref`)
 - Raises `RequestValidationError` if validation fails
+
+#### Parameters defined by `$ref`
+To decide how to cast a parameter, the validator follows its `$ref`, and any further `$ref`s, until it reaches a schema that declares a `type`. So a parameter can point to a `components/schemas` entry that is only an alias for another schema, including one in a remote document loaded by your `ref_resolver`. If no schema in the chain declares a `type`, the value is validated but not cast.
 
 ### Example: Type Casting in Action
 
